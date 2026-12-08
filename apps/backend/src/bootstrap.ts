@@ -148,6 +148,12 @@ async function bootstrap() {
         );
         process.exit();
     } else {
+        const publicPath = URL.parse(publicUrl)?.pathname;
+        if (publicPath && publicPath !== "/") {
+            managementDocConfig.servers = [{ url: publicUrl }];
+            protocolDocConfig.servers = [{ url: publicUrl }];
+        }
+
         const sharedSwaggerOptions = {
             swaggerOptions: {
                 persistAuthorization: true,

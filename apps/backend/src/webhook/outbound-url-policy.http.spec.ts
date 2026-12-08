@@ -50,6 +50,11 @@ describe("OutboundUrlPolicyService outbound requests", () => {
                 response.end();
                 return;
             }
+            if (request.url === "/gateway/identity/redirect") {
+                response.writeHead(302, { location: "/another-service" });
+                response.end();
+                return;
+            }
             if (request.url === "/loop") {
                 response.writeHead(302, { location: "/loop" });
                 response.end();
@@ -196,6 +201,46 @@ describe("OutboundUrlPolicyService outbound requests", () => {
             trustedOrigins: [`${baseUrl}/`],
         });
         expect(response).toMatchObject({ status: 200 });
+    });
+
+    it.each([
+        "/gateway/identity",
+        "/gateway/identity/issuers/demo",
+        "/.well-known/openid-credential-issuer/gateway/identity/issuers/demo",
+        "/.well-known/oauth-authorization-server/gateway/identity",
+    ])("trusts %s within the configured base URL", async (path) => {
+        await expect(
+            policy().get(`${baseUrl}${path}`, {
+                ...options,
+                trustedOrigins: [`${baseUrl}/gateway/identity/`],
+            }),
+        ).resolves.toMatchObject({ status: 200 });
+    });
+
+    it.each([
+        "/another-service",
+        "/gateway/identity-client/",
+        "/.well-known/oauth-authorization-server/gateway/identity-client",
+    ])("checks %s outside the configured base URL", async (path) => {
+        await expect(
+            policy().get(`${baseUrl}${path}`, {
+                ...options,
+                trustedOrigins: [`${baseUrl}/gateway/identity`],
+            }),
+        ).rejects.toThrow("must use HTTPS");
+    });
+
+    it("checks a redirect to a different path on the same origin", async () => {
+        await expect(
+            policy().getFollowingRedirects(
+                `${baseUrl}/gateway/identity/redirect`,
+                {
+                    ...options,
+                    maxRedirects: 1,
+                    trustedOrigins: [`${baseUrl}/gateway/identity`],
+                },
+            ),
+        ).rejects.toThrow("must use HTTPS");
     });
 
     it("checks a redirect from a trusted origin to another origin", async () => {

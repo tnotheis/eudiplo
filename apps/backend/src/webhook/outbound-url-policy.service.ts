@@ -30,9 +30,9 @@ interface OutboundGetOptions {
     /** Allow `http:` targets even when `OUTBOUND_URL_ALLOW_HTTP` is off. */
     allowHttp?: boolean;
     /**
-     * Origins that skip the policy, such as EUDIPLO's own `PUBLIC_URL`. Every
-     * redirect hop is matched again, so a trusted origin cannot redirect to a
-     * blocked target.
+     * Origins or base URLs that skip the policy, such as EUDIPLO's own
+     * `PUBLIC_URL`. A base URL with a path trusts that path and its discovery
+     * aliases. The same scope is checked on every redirect hop.
      */
     trustedOrigins?: string[];
     /** `false` skips TLS certificate verification; it is on by default. */
@@ -90,7 +90,7 @@ export class OutboundUrlPolicyService {
         url: string,
         options: OutboundGetOptions,
     ): Promise<OutboundResponse> {
-        const trusted = this.isTrustedOrigin(url, options.trustedOrigins);
+        const trusted = this.isTrustedUrl(url, options.trustedOrigins);
         if (!trusted) {
             await this.assertSafeUrl(url, { allowHttp: options.allowHttp });
         }
@@ -290,22 +290,31 @@ export class OutboundUrlPolicyService {
         return undefined;
     }
 
-    private isTrustedOrigin(url: string, trustedOrigins: string[] = []) {
-        const origin = this.originOf(url);
-        return (
-            origin !== undefined &&
-            trustedOrigins.some((trusted) => this.originOf(trusted) === origin)
-        );
-    }
+    private isTrustedUrl(url: string, trustedOrigins: string[] = []): boolean {
+        const target = URL.parse(url);
+        if (!target || target.origin === "null") return false;
 
-    private originOf(url: string): string | undefined {
-        try {
-            const { origin } = new URL(url);
-            // Opaque origins ("null"), e.g. of data: URLs, never match.
-            return origin === "null" ? undefined : origin;
-        } catch {
-            return undefined;
-        }
+        return trustedOrigins.some((trusted) => {
+            const base = URL.parse(trusted);
+            if (!base || base.origin !== target.origin) return false;
+
+            const prefix = base.pathname.replace(/\/+$/, "");
+            if (!prefix) return true;
+
+            // Proxies can interpret encoded path separators differently.
+            if (/%2f|%5c/i.test(target.pathname)) return false;
+
+            const paths = [
+                prefix,
+                `/.well-known/openid-credential-issuer${prefix}`,
+                `/.well-known/oauth-authorization-server${prefix}`,
+            ];
+            return paths.some(
+                (path) =>
+                    target.pathname === path ||
+                    target.pathname.startsWith(`${path}/`),
+            );
+        });
     }
 
     /** Whether `OUTBOUND_URL_ALLOW_HTTP` allows `http:` URLs. */

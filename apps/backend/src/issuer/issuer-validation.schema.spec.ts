@@ -16,6 +16,20 @@ function internalUrl(env: Record<string, unknown>): unknown {
     return value.INTERNAL_URL;
 }
 
+describe("PUBLIC_URL", () => {
+    it.each([
+        ["https://issuer.example/", "https://issuer.example"],
+        ["https://issuer.example/identity/", "https://issuer.example/identity"],
+    ])("normalizes %s to %s", (configured, expected) => {
+        const { error, value } = VALIDATION_SCHEMA.validate({
+            ...REQUIRED_ENV,
+            PUBLIC_URL: configured,
+        });
+        expect(error).toBeUndefined();
+        expect(value.PUBLIC_URL).toBe(expected);
+    });
+});
+
 describe("INTERNAL_URL default", () => {
     it("is the loopback address on port 3000 without PORT", () => {
         expect(internalUrl({})).toBe("http://127.0.0.1:3000");

@@ -75,10 +75,10 @@ Wallets call these from phones on mobile networks, so:
   and the request fails.
 - Set per-IP rate limits high enough for many users behind one address; mobile
   networks share addresses through carrier-grade NAT.
-- Forward the path unchanged. DPoP proofs sign the method and URL, and the
-  backend compares them with `PUBLIC_URL` plus the request path, so rewriting,
-  case normalization or an added trailing slash breaks token and credential
-  requests.
+- Preserve the request path after removing any configured [public path
+  prefix](tls.md#serving-the-backend-from-a-subpath). DPoP proofs sign the
+  method and URL, and the backend compares them with `PUBLIC_URL` plus the
+  forwarded path.
 
 | Route                                                                                                                                    | Methods   | Request body                                                       | Called by                     |
 | ---------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------ | ----------------------------- |

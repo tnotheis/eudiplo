@@ -673,26 +673,36 @@ export interface IssuanceTestContext {
  * @param appConfigFolder - CONFIG_FOLDER of the app, for example a temporary
  * folder with a secret-policy.json. AppModule is imported statically here,
  * so setting the environment variable in the suite comes too late.
+ * @param publicUrl - External URL used to advertise protocol endpoints.
  */
 export async function setupIssuanceTestApp({
     extraRoles = [],
     exceptionFilter = false,
     appConfigFolder,
+    publicUrl,
 }: {
     extraRoles?: Role[];
     exceptionFilter?: boolean;
     appConfigFolder?: string;
+    publicUrl?: string;
 } = {}): Promise<IssuanceTestContext> {
     // Delete the database
     rmSync("../../tmp/service.db", { force: true });
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
         imports: [
-            ...(appConfigFolder
+            ...(appConfigFolder || publicUrl
                 ? [
                       ConfigModule.forRoot({
                           isGlobal: true,
-                          load: [() => ({ CONFIG_FOLDER: appConfigFolder })],
+                          load: [
+                              () => ({
+                                  ...(appConfigFolder && {
+                                      CONFIG_FOLDER: appConfigFolder,
+                                  }),
+                                  ...(publicUrl && { PUBLIC_URL: publicUrl }),
+                              }),
+                          ],
                       }),
                   ]
                 : []),

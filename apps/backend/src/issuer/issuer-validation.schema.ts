@@ -15,6 +15,8 @@ function defaultInternalUrl(env: Record<string, unknown>): string | undefined {
 
 export const ISSUER_VALIDATION_SCHEMA = Joi.object({
     PUBLIC_URL: Joi.string()
+        .trim()
+        .replace(/\/+$/, "")
         .default("http://localhost:3000")
         .description("The public URL of the issuer")
         .meta({ group: "general", order: 10, placeholder: "any" }),

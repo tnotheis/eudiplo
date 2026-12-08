@@ -26,9 +26,8 @@ TLS_ENABLED=false
 
 Requirements for the proxy:
 
-- Serve the backend at the root of its host name. Tenant IDs are path segments
-  of the protocol URLs (`/issuers/<tenant>/…`), so the backend cannot run under
-  a path prefix. Only the [web client](#serving-the-client-from-a-subpath) can.
+- Forward requests to the backend at its root path. To expose it below an
+  external prefix, configure the [backend subpath](#serving-the-backend-from-a-subpath).
 - Allow request bodies up to 50 MB if you import configuration ZIP bundles
   (`POST /api/config-bundles/import/archive`); other requests stay below 10 MB.
 - Do not buffer server-sent events from `/api/session/:id/events`.
@@ -78,6 +77,29 @@ server {
 When the web client runs on another origin than the backend, add that origin to
 `CORS_ORIGINS` if you restrict browser access to the management API (see the
 [production checklist](production-checklist.md#network-and-tls)).
+
+## Serving the backend from a subpath
+
+Set `PUBLIC_URL` to the full external URL, for example
+`https://issuer.example/identity`. Strip `/identity` before forwarding ordinary
+requests to the backend. Preserve the rest of the path, the method and the
+query so that DPoP verification uses the URL the wallet called.
+
+Wallets derive discovery URLs by inserting `/.well-known/` and the metadata
+name before the issuer path. Route those URLs to the backend as well. Remove
+the public prefix after the metadata name.
+
+| External path | Backend path |
+| --- | --- |
+| `/identity/issuers/demo/vci/credential` | `/issuers/demo/vci/credential` |
+| `/.well-known/openid-credential-issuer/identity/issuers/demo` | `/.well-known/openid-credential-issuer/issuers/demo` |
+| `/.well-known/oauth-authorization-server/identity` | `/.well-known/oauth-authorization-server` |
+| `/.well-known/oauth-authorization-server/identity/issuers/demo` | `/.well-known/oauth-authorization-server/issuers/demo` |
+
+The OAuth discovery rewrite also preserves suffixes for chained and managed
+authorization servers. Set the web client's `API_BASE_URL` to the prefixed
+backend URL. When both components share an origin, CORS uses the origin
+`https://issuer.example`.
 
 ## Built-in TLS
 
@@ -162,5 +184,3 @@ first one for you, together with `API_BASE_URL` and `CORS_ORIGINS`
        proxy_pass http://127.0.0.1:4200/;   # trailing slash strips the prefix
    }
    ```
-
-The backend itself cannot be served from a subpath (see above).

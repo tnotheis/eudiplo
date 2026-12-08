@@ -1,12 +1,29 @@
 import { INestApplication } from "@nestjs/common";
 import { X509Certificate } from "node:crypto";
-import { decodeProtectedHeader, importX509, jwtVerify } from "jose";
+import {
+    clientAuthenticationAnonymous,
+    createDpopHeadersForRequest,
+} from "@openid4vc/oauth2";
+import { Openid4vciClient } from "@openid4vc/openid4vci";
+import type { Jwk, JwsSignerJwk } from "@owf/jose";
+import {
+    decodeProtectedHeader,
+    exportJWK,
+    generateKeyPair,
+    importX509,
+    jwtVerify,
+} from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { KeyChainService } from "../../src/crypto/key/key-chain.service.js";
-import { IssuanceTestContext, setupIssuanceTestApp } from "../utils.js";
+import {
+    callbacks,
+    getSignJwsCallback,
+    IssuanceTestContext,
+    setupIssuanceTestApp,
+} from "../utils.js";
 
 setGlobalDispatcher(
     new Agent({
@@ -15,6 +32,127 @@ setGlobalDispatcher(
         },
     }),
 );
+
+describe("Issuance metadata behind a path prefix", () => {
+    const origin = "https://issuer.example";
+    const prefix = "/gateway/identity";
+    const publicUrl = `${origin}${prefix}`;
+    let ctx: IssuanceTestContext;
+
+    beforeAll(async () => {
+        ctx = await setupIssuanceTestApp({ publicUrl });
+    });
+
+    afterAll(async () => {
+        await ctx?.app.close();
+    });
+
+    test("advertises prefixed URLs when the proxy forwards the root paths", async () => {
+        const issuer = `${publicUrl}/issuers/root`;
+        const issuerMetadata = await request(ctx.app.getHttpServer())
+            .get("/.well-known/openid-credential-issuer/issuers/root")
+            .set("Accept", "application/json")
+            .expect(200);
+        expect(issuerMetadata.body).toMatchObject({
+            credential_issuer: issuer,
+            credential_endpoint: `${issuer}/vci/credential`,
+        });
+
+        const authorizationMetadata = await request(ctx.app.getHttpServer())
+            .get("/.well-known/oauth-authorization-server/issuers/root")
+            .expect(200);
+        expect(authorizationMetadata.body).toMatchObject({
+            issuer,
+            token_endpoint: `${issuer}/authorize/token`,
+            jwks_uri: `${publicUrl}/.well-known/jwks.json/issuers/root`,
+        });
+    });
+
+    test("accepts DPoP for the external credential and token URLs", async () => {
+        const offer = await request(ctx.app.getHttpServer())
+            .post("/issuer/offer")
+            .set("Authorization", `Bearer ${ctx.authToken}`)
+            .send({
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "pre_authorized_code",
+            })
+            .expect(201);
+
+        const holder = await generateKeyPair("ES256", { extractable: true });
+        const signer = {
+            method: "jwk",
+            alg: "ES256",
+            publicJwk: await exportJWK(holder.publicKey),
+        } as JwsSignerJwk;
+        const signJws = getSignJwsCallback([
+            (await exportJWK(holder.privateKey)) as Jwk,
+        ]);
+        const client = new Openid4vciClient({
+            callbacks: {
+                ...callbacks,
+                clientAuthentication: clientAuthenticationAnonymous(),
+                signJws,
+                fetch: (url, init) => {
+                    // Simulate a reverse proxy for ordinary and discovery requests.
+                    const target = new URL(url);
+                    expect(target.origin).toBe(origin);
+                    const discovery =
+                        /^\/\.well-known\/[^/]+/.exec(target.pathname)?.[0] ??
+                        "";
+                    const path = target.pathname.slice(discovery.length);
+                    expect(path.startsWith(`${prefix}/`)).toBe(true);
+                    return fetch(
+                        `http://localhost:3000${discovery}${path.slice(prefix.length)}${target.search}`,
+                        init,
+                    );
+                },
+            },
+        });
+        const credentialOffer = await client.resolveCredentialOffer(
+            offer.body.uri,
+        );
+        const issuerMetadata = await client.resolveIssuerMetadata(
+            credentialOffer.credential_issuer,
+        );
+        const { accessTokenResponse } =
+            await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+                credentialOffer,
+                issuerMetadata,
+                dpop: { signer },
+            });
+        expect(accessTokenResponse.token_type).toBe("DPoP");
+
+        const { c_nonce } = await client.requestNonce({ issuerMetadata });
+        const { jwt } = await client.createCredentialRequestJwtProof({
+            issuerMetadata,
+            signer,
+            clientId: ctx.clientId,
+            issuedAt: new Date(),
+            credentialConfigurationId: "pid-no-key",
+            nonce: c_nonce,
+        });
+        const credentialEndpoint =
+            issuerMetadata.credentialIssuer.credential_endpoint;
+        const accessToken = accessTokenResponse.access_token;
+        const { DPoP } = await createDpopHeadersForRequest({
+            request: { method: "POST", url: credentialEndpoint },
+            signer,
+            accessToken,
+            callbacks: { ...callbacks, signJws },
+        });
+        const credential = await request(ctx.app.getHttpServer())
+            .post(new URL(credentialEndpoint).pathname.slice(prefix.length))
+            .set("Authorization", `DPoP ${accessToken}`)
+            .set("DPoP", DPoP)
+            .send({
+                credential_configuration_id: "pid-no-key",
+                proofs: { jwt: [jwt] },
+            })
+            .expect(200);
+        expect(credential.body.credentials).toHaveLength(1);
+    });
+});
 
 describe("Issuance - Metadata", () => {
     let app: INestApplication<App>;
